@@ -62,7 +62,7 @@ init 980 python:
                     "and not renpy.seen_label('mtts_greeting_end')"
                 )
                 greeting_ev.action = None
-                greeting_ev.aff_range = (mas_aff.AFFECTIONATE, None)
+                greeting_ev.aff_range = (mas_aff.NORMAL, None)
                 greeting_ev.rules.update(
                     MASGreetingRule.create_rule(
                         skip_visual=False,
@@ -125,7 +125,7 @@ init 980 python:
                     "and not renpy.seen_label('mtts_greeting_end')"
                 )
                 greeting_ev.action = None
-                greeting_ev.aff_range = (mas_aff.AFFECTIONATE, None)
+                greeting_ev.aff_range = (mas_aff.NORMAL, None)
                 greeting_ev.rules.update(
                     MASGreetingRule.create_rule(
                         skip_visual=False,

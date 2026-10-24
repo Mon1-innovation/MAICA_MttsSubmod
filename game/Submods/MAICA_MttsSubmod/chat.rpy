@@ -200,7 +200,8 @@ init 5 python:
             prompt=_("MTTS knock"),
             unlocked=True,
             conditional=mtts_greeting_conditional,
-            aff_range=(mas_aff.AFFECTIONATE, None),
+            # MTTS unlocks at NORMAL, independently of Chat's higher threshold.
+            aff_range=(mas_aff.NORMAL, None),
             rules=mtts_greeting_rules,
         ),
         code="GRE"
@@ -211,7 +212,7 @@ init 5 python:
         mtts_greeting_ev.unlock_date = None
         mtts_greeting_ev.conditional = mtts_greeting_conditional
         mtts_greeting_ev.action = None
-        mtts_greeting_ev.aff_range = (mas_aff.AFFECTIONATE, None)
+        mtts_greeting_ev.aff_range = (mas_aff.NORMAL, None)
         mtts_greeting_ev.rules.update(mtts_greeting_rules)
     del mtts_greeting_ev
     del mtts_greeting_rules

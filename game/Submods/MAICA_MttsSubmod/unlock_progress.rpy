@@ -47,7 +47,7 @@ init 999 python:
         cond3_greeting_type_allows_override = mtts_greeting_type_allows_override()
         cond3_special_day = mas_isSpecialDay()
         cond3_player_bday = mas_isplayer_bday()
-        cond3_affectionate = mas_isMoniAff(higher=True)
+        cond3_normal = mas_isMoniNormal(higher=True)
         cond3 = (
             cond3_greeting_type_allows_override
             and cond3_seen_prepend
@@ -55,6 +55,6 @@ init 999 python:
             and not cond3_special_day
             and not cond3_player_bday
             and not cond3_seen_end
-            and cond3_affectionate
+            and cond3_normal
         )
-        debug_log("mtts_greeting condition: greeting type allows override={}, prepend seen={}, gift reaction seen={}, special day={}, player birthday={}, affection threshold={}, greeting end seen={}, total condition={}".format(cond3_greeting_type_allows_override, cond3_seen_prepend, cond3_seen_gift, cond3_special_day, cond3_player_bday, cond3_affectionate, cond3_seen_end, cond3))
+        debug_log("mtts_greeting condition: greeting type allows override={}, prepend seen={}, gift reaction seen={}, special day={}, player birthday={}, affection threshold={}, greeting end seen={}, total condition={}".format(cond3_greeting_type_allows_override, cond3_seen_prepend, cond3_seen_gift, cond3_special_day, cond3_player_bday, cond3_normal, cond3_seen_end, cond3))

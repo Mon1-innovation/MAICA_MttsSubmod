@@ -99,7 +99,7 @@ def test_progress_diagnostics_use_the_same_end_markers_and_greeting_guards():
     assert "mtts_greeting_type_allows_override()" in text
     assert "persistent._mas_greeting_type is None" not in text
     assert "cond3_player_bday = mas_isplayer_bday()" in text
-    assert "cond3_affectionate = mas_isMoniAff(higher=True)" in text
+    assert "cond3_normal = mas_isMoniNormal(higher=True)" in text
 
 
 def test_mtts_greeting_type_override_skips_only_recovery_types():
