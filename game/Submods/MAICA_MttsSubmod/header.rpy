@@ -1,11 +1,12 @@
+init -990 python in mtts:
+    # The release workflow reads this flag. Keep it separate from Blessland's.
+    maica_is_dev = True
+
 init -990 python:
     store._maica_LoginAcc = ""
     store._maica_LoginPw = ""
     store._maica_LoginEmail = ""
-    mtts_version = "1.2.22"
-    maica_is_dev = False
-    # Development builds rerun the current migration, show a warning, and
-    # are excluded from the release workflow.
+    mtts_version = "1.3.0"
     # dependencies - dictionary in the following structure: {"name": ("minimum_version", "maximum_version")}
     store.mas_submod_utils.Submod(
         author="P",
@@ -47,7 +48,7 @@ screen mtts_settingpane():
 
             text "":
                 size 0
-            if store.maica_is_dev:
+            if store.mtts.maica_is_dev:
                 hbox:
                     text _("> Warning: this is a {color=#ff0000}development build{/color} copy. {color=#ff0000}Stop using immediately{/color} if you're not MAICA official staff"):
                         style "main_menu_version_l"

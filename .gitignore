@@ -4,5 +4,5 @@ tests/*
 !tests/*.py
 
 **.pyc
-game/Submods/MAICA_MTTSubmod/cache/**
+game/Submods/MAICA_MttsSubmod/cache/**
 tmpclaude** 

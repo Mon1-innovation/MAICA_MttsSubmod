@@ -1,42 +1,5 @@
-init 10 python in mtts:
-    import store
-    def apply_settings():
-        previous_enabled = store.mtts.mtts_instance.enabled
-        enabled = bool(store.persistent.mtts["enabled"])
-        store.mtts.mtts_instance.enabled = enabled
-        store.mtts_set_enabled(enabled, previous_enabled=previous_enabled)
-        store.mtts.mtts_instance.volume = store.persistent.mtts["volume"]
-        store.mtts.mtts_instance.acs_enabled = store.persistent.mtts["acs_enabled"]
-        store.mtts.mtts_instance.ministathud = store.persistent.mtts["ministathud"]
-        store.mtts.mtts_instance.provider_id = store.persistent.mtts["provider_id"]
-        store.mtts.mtts_instance.drift_statshud_l = store.persistent.mtts["drift_statshud_l"]
-        store.mtts.mtts_instance.drift_statshud_r = store.persistent.mtts["drift_statshud_r"]
-        store.mtts.mtts_instance.generate_timeout = store.persistent.mtts["generate_timeout"]
-        
-    def discard_settings():
-        enabled = bool(store.mtts.mtts_instance.enabled)
-        store.mtts_set_enabled(
-            enabled,
-            previous_enabled=store.persistent.mtts.get("enabled", False),
-        )
-        store.persistent.mtts["volume"] = store.mtts.mtts_instance.volume
-        store.persistent.mtts["acs_enabled"] = store.mtts.mtts_instance.acs_enabled
-        store.persistent.mtts["ministathud"] = store.mtts.mtts_instance.ministathud
-        store.persistent.mtts["provider_id"] = store.mtts.mtts_instance.provider_manager._provider_id
-        store.persistent.mtts["drift_statshud_l"] = store.mtts.mtts_instance.drift_statshud_l
-        store.persistent.mtts["drift_statshud_r"] = store.mtts.mtts_instance.drift_statshud_r
-        store.persistent.mtts["generate_timeout"] = store.mtts.mtts_instance.generate_timeout
-        store.persistent.mtts["use_custom_model_config"] = bool(store.persistent.mtts_advance_params)
-    def reset_settings():
-        previous_enabled = store.persistent.mtts.get("enabled", False)
-        store.persistent.mtts = store.setting.copy()
-        store.mtts_set_enabled(
-            store.persistent.mtts.get("enabled", False),
-            previous_enabled=previous_enabled,
-        )
-
-
 screen mtts_settings():
+    default initial_settings = persistent.mtts.copy()
     default tooltip = Tooltip("")
     default nvw_folded = False
 
@@ -50,11 +13,6 @@ screen mtts_settings():
             store._tooltip = submods_screen.scope.get("tooltip", None)
         else:
             store._tooltip = None
-        def mtts_backup_advanced_setting():
-            """Backup current advanced settings state before opening the screen"""
-            store.persistent.mtts_advanced_setting_backup = store.persistent.mtts_advanced_setting.copy()
-            store.persistent.mtts_advanced_setting_status_backup = store.persistent.mtts_advanced_setting_status.copy()
-
 
     $ _tooltip = store._tooltip
 
@@ -85,6 +43,11 @@ screen mtts_settings():
                     action Show("mtts_node_setting")
                     hovered SetField(_tooltip, "value", _("Choose provider"))
                     unhovered SetField(_tooltip, "value", _tooltip.default)
+            if store.mtts.mtts_instance.status == store.mtts.mtts_instance.MttsStatus.BACKEND_OUTDATED:
+                text mtts_failure_status_text():
+                    color "#FF0000"
+                    size 20
+
             hbox:
                 style_prefix "maica_check_nohover"
                 $ user_disp = store.mtts.mtts_instance.user_acc or renpy.substitute(_("Not logged in"))
@@ -125,6 +88,8 @@ screen mtts_settings():
             $ tooltip_volume = _("TTS audio volume")
             use prog_bar(_("TTS volume"), 400, tooltip_volume, "volume", 0.0, 1.0, sdict="mtts")
 
+            use mtts_speed_setting()
+
             $ tooltip_generate_timeout = _("Skip current sentence if response time exceeds.\n* Do not set this too low")
             use prog_bar(_("Generation timeout (s)"), 400, tooltip_generate_timeout, "generate_timeout", 1, 120, istime=True, sdict="mtts")
 
@@ -151,7 +116,7 @@ screen mtts_settings():
                         style_prefix "generic_fancy_check"
                         textbutton _("Replace player name: [persistent.mtts.get('replace_playername')]"):
                             action ToggleDict(persistent.mtts, "replace_playername", True, False)
-                            hovered SetField(_tooltip, "value", _("Enable or disable player name replacement in speech generation.\n! Implemented directly through regex. Do not use if your in-game name commonly appears in unrelated context"))
+                            hovered SetField(_tooltip, "value", _("Enable or disable player name replacement in speech generation.\n! Implemented through string replacing. Do not use if your in-game name commonly appears in unrelated context"))
                             unhovered SetField(_tooltip, "value", _tooltip.default)
 
                     hbox:
@@ -200,7 +165,7 @@ screen mtts_settings():
                     has vbox:
                         xmaximum 950
                         xfill True
-                    $ tooltip_tts_cache = _("MTTS local cache to reduce resource consumption and latency.\n* Flush cache to apply new performance on model change\n! Do {color=#FF0000}NOT{/color} flush unless you know what you're doing")
+                    $ tooltip_tts_cache = _("MTTS local cache to reduce resource consumption and latency.\n* Flush cache to apply new performance on model change\n* Changing language, speed or provider automatically selects the matching audio\n! Do {color=#FF0000}NOT{/color} flush unless you know what you're doing")
 
                     hbox:
                         style_prefix "maica_check_nohover"
@@ -218,37 +183,6 @@ screen mtts_settings():
                             unhovered SetField(_tooltip, "value", _tooltip.default)
 
             hbox:
-                frame:
-                    xmaximum 950
-                    xpos 4
-                    xfill True
-                    has vbox:
-                        xmaximum 950
-                        xfill True
-                    hbox:
-                        style_prefix "generic_fancy_check"
-                        textbutton _("Enable customized advanced parameters: [persistent.mtts.get('use_custom_model_config', False)]"):
-                            action ToggleDict(persistent.mtts, "use_custom_model_config", True, False)
-                            hovered SetField(_tooltip, "value", _("Advanced parameters could significantly affect the model's performance.\n* The default is already the best field-tested config, so it's not suggested to enable this"))
-                            unhovered SetField(_tooltip, "value", _tooltip.default)
-                    if persistent.mtts.get('use_custom_model_config', False):
-                        hbox:
-                            style_prefix "maica_check"
-                            textbutton _("Adjust advanced params"):
-                                style "maica_check_button"
-                                action [Function(mtts_backup_advanced_setting), Show("mtts_advance_setting")]
-                        hbox:
-                            text _("! Active advanced parameters will disable remote cache, demanding per-request inference and transferring\n! This could cause massive extra cost on both server and client side, do consider carefully\n* Flush local cache to apply new performance"):
-                                color "#FF0000"
-                    else:
-                        hbox:
-                            textbutton _("Adjust advanced params"):
-                                style "maica_check_button_disabled"
-                                action [Function(mtts_backup_advanced_setting), Show("mtts_advance_setting")]
-
-
-
-            hbox:
                 style_prefix "maica_check"
                 textbutton (_("Expand performance monitor") if nvw_folded else _("Retract performance monitor")):
                     action SetScreenVariable("nvw_folded", not nvw_folded)
@@ -261,9 +195,6 @@ screen mtts_settings():
                     use mtts_workload_stat()
 
                     
-    # hbox:
-    #     textbutton _("关闭"):
-    #         action [Function(store.mtts.apply_settings), Hide("mtts_settings")]
         hbox:
             xpos 10
             style_prefix "confirm"
@@ -275,14 +206,13 @@ screen mtts_settings():
                         ]
             textbutton _("Discard modifications"):
                 action [
-                        Function(store.mtts.discard_settings),
+                        Function(store.mtts.restore_settings, initial_settings),
                         Function(renpy.notify, _("MTTS: Settings discarded")),
                         Hide("mtts_settings")
                         ]
             textbutton _("Reset defaults"):
                 action [
                         Function(store.mtts.reset_settings),
-                        Function(store.mtts.apply_settings),
                         Function(renpy.notify, _("MTTS: Settings reset")),
                         Hide("mtts_settings")
                     ]

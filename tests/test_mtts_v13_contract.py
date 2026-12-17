@@ -1,4 +1,6 @@
+import json
 import os
+import re
 import sys
 
 import pytest
@@ -185,6 +187,179 @@ def test_generation_audio_success_clears_previous_failure(monkeypatch, instance)
     result = instance.generate("hello", label_name="contract")
 
     assert result.data == b"audio-data"
+    assert not instance.has_error()
+
+
+@pytest.fixture
+def audio_requests(monkeypatch):
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return ResponseStub(content=b"mp3-%d" % len(calls))
+
+    monkeypatch.setattr(mtts_package.requests, "get", fake_get)
+    return calls
+
+
+def test_v2_generate_whitelists_parameters_and_keeps_bearer_out_of_query(instance, audio_requests):
+    instance.generate(
+        "你好", emotion="开心", target_lang="zh", remote_cache=False,
+        kwargs={
+            "text": "other", "target_lang": "en", "emotion": "other",
+            "speed": 1.25, "speed_factor": 2, "temperature": 0.5, "top_k": 12,
+            "seed": 3, "persistence": True, "persistent": True, "no_cache": True,
+            "lossless": True, "access_token": "ignored",
+        },
+    )
+    (url, request), = audio_requests
+    assert url == "https://example.test/tts/generate"
+    assert request["headers"] == {"Authorization": "Bearer secret-token"}
+    assert set(request["params"]) == {"content"}
+    assert json.loads(request["params"]["content"]) == {
+        "text": "你好", "target_lang": "zh", "emotion": "开心",
+        "speed": 1.25, "persistent": False, "no_cache": False, "lossless": False,
+    }
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [(0.25, 0.25), ("4", 4.0), (1.237, 1.24), (0.249, None), (4.01, None),
+     (None, None), (True, None), ("bad", None), (float("nan"), None), (float("inf"), None)],
+)
+def test_v2_speed_falls_back_to_provider_by_omitting_field(instance, audio_requests, value, expected):
+    instance.generate("hello", speed=value, kwargs={"speed_factor": 2.5})
+    payload = json.loads(audio_requests[0][1]["params"]["content"])
+    if expected is None:
+        assert "speed" not in payload
+    else:
+        assert payload["speed"] == expected
+    assert "speed_factor" not in payload
+    assert payload["persistent"] is True
+
+
+def test_v2_cache_reuses_only_the_same_provider_voice_settings(instance, tmp_path, audio_requests):
+    # An existing v1 cache file must neither be played nor removed during an upgrade.
+    old_file = tmp_path / "none_5d41402a"
+    old_file.write_bytes(b"v1")
+    instance.default_settings = {"speed": 1.25}
+    first = instance.generate("hello")
+    assert first.data == b"mp3-1"
+    assert re.fullmatch(r"v2_[0-9a-f]{64}\.mp3", first.name)
+    assert (tmp_path / first.name).read_bytes() == first.data
+    instance.set_error("client_network_error", "stale")
+    hit = instance.generate("hello", speed=1.25)
+    assert (hit.name, hit.data) == (first.name, first.data)
+    assert not instance.has_error()
+    assert len(audio_requests) == 1
+    variants = [
+        instance.generate("hello", speed=1.0),
+        instance.generate("hello", target_lang="en"),
+        instance.generate("hello", label_name="other"),
+        instance.generate("hello!"),
+    ]
+    instance.baseurl = "https://elsewhere.test/"
+    variants.append(instance.generate("hello"))
+    assert len({item.name for item in [first] + variants}) == len(audio_requests) == 6
+    assert old_file.read_bytes() == b"v1"
+
+
+@pytest.mark.parametrize("policy", [{"local_cache": False}, {"no_cache": True}])
+def test_disabled_cache_neither_reads_nor_overwrites_local_file(instance, audio_requests, policy):
+    first = instance.generate("你好", remote_cache=False)
+    fresh = instance.generate("你好", remote_cache=True, **policy)
+    assert fresh.data != first.data
+    assert instance.generate("你好").data == first.data
+    assert len(audio_requests) == 2
+    normal, bypass = (json.loads(request["params"]["content"]) for _, request in audio_requests)
+    assert normal["persistent"] is False and normal["no_cache"] is False
+    assert bypass["persistent"] is True and bypass["no_cache"] is policy.get("no_cache", False)
+
+
+@pytest.mark.parametrize("player", ["夏", "A"])
+def test_direct_player_name_override_prevents_remote_writes(instance, audio_requests, player):
+    instance.generate("Hello " + player, player_name=player)
+    assert json.loads(audio_requests[0][1]["params"]["content"])["persistent"] is False
+
+
+@pytest.mark.parametrize(
+    "response", [ResponseStub(200), ResponseStub(502, content=b"Error"),
+                 ResponseStub(200, {"success": False, "exception": "rejected"})],
+)
+def test_failed_generation_leaves_no_audio_file(instance, tmp_path, monkeypatch, response):
+    monkeypatch.setattr(mtts_package.requests, "get", lambda *a, **kw: response)
+    with pytest.raises(mtts_package.MTTSRequestError):
+        instance.generate("hello")
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("mime", ["text/html; charset=utf-8", "application/json", "audio/wav"])
+def test_non_mp3_response_is_not_cached_as_speech(instance, tmp_path, monkeypatch, mime):
+    response = ResponseStub(content=b"invalid")
+    response.headers = {"Content-Type": mime}
+    monkeypatch.setattr(mtts_package.requests, "get", lambda *a, **kw: response)
+    with pytest.raises(mtts_package.MTTSRequestError):
+        instance.generate("hello")
+    assert instance.status == instance.MttsStatus.RESPONSE_INVALID
+    assert not list(tmp_path.iterdir())
+
+
+def test_cache_size_updates_and_write_failure_does_not_prevent_playback(instance, audio_requests, monkeypatch):
+    assert instance.cache.cache_size == 0
+    instance.cache.save("test.mp3", b"a" * (512 * 1024))
+    assert instance.cache.cache_size == 0.5
+
+    def disk_full(name, data):
+        raise IOError("disk full")
+
+    monkeypatch.setattr(instance.cache, "save", disk_full)
+    assert instance.generate("hello").data == b"mp3-1"
+    assert not instance.has_error()
+
+
+def test_v2_defaults_reject_legacy_provider_and_reset_on_switch(instance, monkeypatch):
+    defaults = iter([
+        {"speed_factor": 1.0, "top_k": 10},
+        {"speed": 1.35, "lossless": True, "no_cache": True, "persistent": False,
+         "target_lang": "en", "emotion": "neutral"},
+        {}, {"speed": 99}, None,
+    ])
+
+    def fake_get(url, **kwargs):
+        if url.endswith("/defaults"):
+            assert "headers" not in kwargs
+            content = next(defaults)
+        elif url.endswith("/version"):
+            content = {"fe_synbrace_version": "1.3.0"}
+        else:
+            assert url.endswith("/accessibility")
+            content = "serving"
+        return ResponseStub(payload={"success": True, "content": content})
+
+    monkeypatch.setattr(mtts_package.requests, "get", fake_get)
+    monkeypatch.setattr(instance.provider_manager, "get_provider", lambda: True)
+    instance.provider_id = 9999
+    assert not instance.accessable()
+    assert instance.status == instance.MttsStatus.BACKEND_OUTDATED
+    assert instance._verify_token()["status"] == "client_backend_outdated"
+    assert instance.accessable() and not instance.has_error()
+    assert instance.default_settings == {"speed": 1.35}
+    for _ in range(3):
+        instance.default_settings = {"speed": 1.35}
+        assert instance.accessable()
+        assert not instance.has_error()
+        assert instance.default_settings == {}
+        assert instance.default_speed == 1.0
+
+
+def test_failed_defaults_never_carry_over_the_previous_speed(instance, monkeypatch):
+    def fail(*args, **kwargs):
+        raise IOError("offline")
+
+    instance.default_settings = {"speed": 1.5}
+    monkeypatch.setattr(mtts_package.requests, "get", fail)
+    assert instance.get_defaults() == {}
+    assert instance.default_speed == 1.0
     assert not instance.has_error()
 
 

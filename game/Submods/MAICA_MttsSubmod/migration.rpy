@@ -136,11 +136,33 @@ init 980 python:
 
             mas_rebuildEventLists()
 
+        def m_1_3_0():
+            # The old derived request dictionary could survive a reset. Only
+            # migrate the saved slider if both of its switches were enabled.
+            enabled = persistent.mtts.pop("use_custom_model_config", False)
+            values = getattr(persistent, "mtts_advanced_setting", None)
+            switches = getattr(persistent, "mtts_advanced_setting_status", None)
+            if (
+                    enabled and persistent.mtts.get("speed") is None
+                    and mtts_is_builtin_dict(values)
+                    and mtts_is_builtin_dict(switches)
+                    and switches.get("speed_factor")
+                ):
+                persistent.mtts["speed"] = store.mtts.mtts_package.normalize_speed(
+                    values.get("speed_factor")
+                )
+
+            persistent.mtts_advanced_setting = None
+            persistent.mtts_advanced_setting_status = None
+            persistent.mtts_advanced_setting_backup = None
+            persistent.mtts_advanced_setting_status_backup = None
+            persistent.mtts_advance_params = None
+
         import migrations
         migration = migrations.migration_instance(
             persistent._mtts_last_version,
             store.mtts_version,
-            force_current=store.maica_is_dev
+            force_current=store.mtts.maica_is_dev
         )
         migration.migration_queue = [
             ("0.1.10", migration_0_1_10),
@@ -148,6 +170,7 @@ init 980 python:
             ("1.2.10", m_1_2_10),
             ("1.2.16", m_1_2_16),
             ("1.2.20", m_1_2_20),
+            ("1.3.0", m_1_3_0),
         ]
         migration_result = migration.migrate()
         # Chat's shared migrations.py historically returned None on success;

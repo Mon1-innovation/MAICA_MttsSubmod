@@ -5,21 +5,15 @@ import os
 import shutil
 import sys
 import tempfile
-import types
 
 sys.path.insert(0, os.path.dirname(__file__))
-
-requests_stub = types.ModuleType("requests")
-requests_stub.get = None
-requests_stub.post = None
-sys.modules["requests"] = requests_stub
 
 import mtts_package
 
 
 class FakeResponse(object):
     status_code = 200
-    content = b"ogg-data"
+    content = b"mp3-data"
 
     def json(self):
         raise ValueError("not json audio")
@@ -31,6 +25,7 @@ def test_generate_uses_instance_timeout():
         calls.append((url, kwargs))
         return FakeResponse()
 
+    original_get = mtts_package.requests.get
     cache_dir = tempfile.mkdtemp()
     try:
         mtts_package.requests.get = fake_get
@@ -47,7 +42,7 @@ def test_generate_uses_instance_timeout():
         assert calls
         assert calls[0][1]["timeout"] == 23
     finally:
-        mtts_package.requests.get = None
+        mtts_package.requests.get = original_get
         shutil.rmtree(cache_dir)
 
 

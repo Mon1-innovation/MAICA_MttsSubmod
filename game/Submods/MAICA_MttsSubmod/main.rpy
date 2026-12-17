@@ -59,51 +59,18 @@ init -990 python:
         "provider_id": 1 if renpy.windows else 2,
         "drift_statshud_l": False,
         "drift_statshud_r": False,
-        "use_custom_model_config": False,
+        "speed": None,  # Follow the server default until the player overrides it.
         "replace_playername": False,
         "playername_replacement": "",
         "generate_timeout": 15,
     }
     if not mtts_is_builtin_dict(getattr(persistent, "mtts", None)):
         persistent.mtts = {}
-    import copy
-    setting = copy.deepcopy(mtts_defaultsettings)
-    setting.update(persistent.mtts)
-    setting.pop("_outdated", None)
-    persistent.mtts = setting
-
-    # Initialize MTTS advanced settings
-    if not mtts_is_builtin_dict(getattr(persistent, "mtts_advanced_setting", None)):
-        persistent.mtts_advanced_setting = {}
-    mtts_default_advanced_setting = {
-        "parallel_infer": False,
-        "repetition_penalty": 0.5,
-        "seed": 0,
-        "speed_factor": 1.0,
-        "temperature": 0.8,
-        "text_split_method": "cut2",
-        "top_k": 15,
-        "top_p": 0.9,
-    }
-    _conf = copy.deepcopy(mtts_default_advanced_setting)
-    _conf.update(persistent.mtts_advanced_setting)
-    persistent.mtts_advanced_setting = _conf
-
-    if not mtts_is_builtin_dict(getattr(persistent, "mtts_advanced_setting_status", None)):
-        persistent.mtts_advanced_setting_status = {}
-    for k in persistent.mtts_advanced_setting:
-        if k not in persistent.mtts_advanced_setting_status:
-            persistent.mtts_advanced_setting_status[k] = False
-
-    # Initialize backup dictionaries for advanced settings
-    if not mtts_is_builtin_dict(getattr(persistent, "mtts_advanced_setting_backup", None)):
-        persistent.mtts_advanced_setting_backup = {}
-
-    if not mtts_is_builtin_dict(getattr(persistent, "mtts_advanced_setting_status_backup", None)):
-        persistent.mtts_advanced_setting_status_backup = {}
-
-    if not mtts_is_builtin_dict(getattr(persistent, "mtts_advance_params", None)):
-        persistent.mtts_advance_params = {}
+    _mtts_setting = mtts_defaultsettings.copy()
+    _mtts_setting.update(persistent.mtts)
+    _mtts_setting.pop("_outdated", None)
+    persistent.mtts = _mtts_setting
+    del _mtts_setting
 
 
 # CertifiFixer repairs the bundled certifi files at init -100.
@@ -141,8 +108,7 @@ init -99 python in mtts:
     )
     mtts_instance.provider_manager = provider_manager
     mtts_instance.user_acc = u""
-    mtts_instance.generate_timeout = store.persistent.mtts.get("generate_timeout", 15)
-    matcher = mtts_package.RuleMatcher(os.path.join(basedir, "cache_rules.json"))
+    matcher = mtts_instance.rule_matcher
     MTTSAsyncTask = mtts_package.MTTSAsyncTask
     def sync_provider_id(pid):
         """Switch provider node immediately (updates baseurl + reruns accessibility check)."""
@@ -157,9 +123,8 @@ init -99 python in mtts:
                 store.persistent.maica_setting_dict["provider_id"] = pid
         except Exception:
             pass
-        provider_manager.set_provider_id(pid)
-        mtts_instance.baseurl = provider_manager.get_tts_url()
         mtts_instance.provider_id = pid
+        mtts_instance.baseurl = provider_manager.get_tts_url()
         # restart accessibility async task
         global _acc
         try:
@@ -326,42 +291,30 @@ init -99 python in mtts:
             return '|{}| {}%'.format(bar, int(percentage))
 
 init 10 python in mtts:
-    import store
     def apply_settings():
-        previous_enabled = store.mtts.mtts_instance.enabled
-        enabled = bool(store.persistent.mtts["enabled"])
-        store.mtts.mtts_instance.enabled = enabled
-        store.mtts_set_enabled(enabled, previous_enabled=previous_enabled)
-        store.mtts.mtts_instance.volume = store.persistent.mtts["volume"]
-        store.mtts.mtts_instance.acs_enabled = store.persistent.mtts["acs_enabled"]
-        store.mtts.mtts_instance.ministathud = store.persistent.mtts["ministathud"]
-        store.mtts.mtts_instance.provider_id = store.persistent.mtts["provider_id"]
-        store.mtts.mtts_instance.drift_statshud_l = store.persistent.mtts["drift_statshud_l"]
-        store.mtts.mtts_instance.drift_statshud_r = store.persistent.mtts["drift_statshud_r"]
-        store.mtts.mtts_instance.generate_timeout = store.persistent.mtts["generate_timeout"]
-        
-    def discard_settings():
-        enabled = bool(store.mtts.mtts_instance.enabled)
-        store.mtts_set_enabled(
-            enabled,
-            previous_enabled=store.persistent.mtts.get("enabled", False),
-        )
-        store.persistent.mtts["volume"] = store.mtts.mtts_instance.volume
-        store.persistent.mtts["acs_enabled"] = store.mtts.mtts_instance.acs_enabled
-        store.persistent.mtts["ministathud"] = store.mtts.mtts_instance.ministathud
-        store.persistent.mtts["provider_id"] = store.mtts.mtts_instance.provider_manager._provider_id
-        store.persistent.mtts["drift_statshud_l"] = store.mtts.mtts_instance.drift_statshud_l
-        store.persistent.mtts["drift_statshud_r"] = store.mtts.mtts_instance.drift_statshud_r
-        store.persistent.mtts["generate_timeout"] = store.mtts.mtts_instance.generate_timeout
-        
+        settings = store.persistent.mtts
+        settings["speed"] = mtts_package.normalize_speed(settings["speed"])
+        for key in ("enabled", "volume", "acs_enabled", "ministathud",
+                    "drift_statshud_l", "drift_statshud_r", "generate_timeout"):
+            setattr(mtts_instance, key, settings[key])
+        if mtts_instance.provider_id != settings["provider_id"]:
+            sync_provider_id(settings["provider_id"])
+
+    def restore_settings(settings):
+        previous_enabled = store.persistent.mtts["enabled"]
+        store.persistent.mtts = settings.copy()
+        store.mtts_set_enabled(settings["enabled"], previous_enabled=previous_enabled)
+        apply_settings()
+        store.mtts_refresh_status_once()
+        store.mtts_autoacs()
+        store.maicatts_syncWorkLoadScreenStatus()
 
     def reset_settings():
-        previous_enabled = store.persistent.mtts.get("enabled", False)
-        store.persistent.mtts = store.setting.copy()
-        store.mtts_set_enabled(
-            store.persistent.mtts.get("enabled", False),
-            previous_enabled=previous_enabled,
-        )
+        defaults = store.mtts_defaultsettings.copy()
+        defaults["_chat_installed"] = store.persistent.mtts["_chat_installed"]
+        restore_settings(defaults)
+
+    apply_settings()
 
 init -100 python:
     import json_exporter_mtts
@@ -524,9 +477,7 @@ init python:
 
         @property
         def conditions(self):
-            _acc = store.mtts._acc
-            if _acc is not None and not _acc.is_finished:
-                pass
+            access_check = store.mtts._acc
             if not renpy.seen_label("mtts_greeting_end"):
                 store.mtts_status = renpy.substitute(_("Not revealed"))
                 return False
@@ -536,7 +487,7 @@ init python:
             elif store.mtts.is_mtts_frontend_outdated():
                 store.mtts_status = renpy.substitute(_("Outdated"))
                 return False
-            elif not store.mtts.mtts_instance.is_accessable:
+            elif not store.mtts.mtts_instance.is_accessable or (access_check and not access_check.is_finished):
                 store.mtts_status = mtts_failure_status_text()
                 return False
             else:
@@ -644,6 +595,7 @@ init python:
                 pattern_content_zh = datapy2_mtts.pattern_content_zh
                 # pattern_content_en = datapy2.pattern_content_en
             else:
+                import re
                 pattern_content_zh = re.compile(r'[一-龥]')
                 # pattern_content_en = re.compile(r'[A-Za-z]')
 
@@ -680,7 +632,10 @@ init python:
             )
             original_text = renpy.substitute(raw_tts_text)
             decoded_text = self.decode_str(original_text)
-            replaced_text = store.mtts.matcher.apply_replace_rules(decoded_text, store=store)
+            spoken_text = decoded_text
+            if persistent.mtts.get("replace_playername") and player:
+                spoken_text = spoken_text.replace(player, persistent.mtts.get("playername_replacement") or "")
+            replaced_text = store.mtts.matcher.apply_replace_rules(spoken_text, store=store)
             unduplicated_text = self.remove_duplicated(replaced_text)
             text = unduplicated_text
 
@@ -693,9 +648,12 @@ init python:
             # store.mas_submod_utils.submod_log.debug("[MttsDebugging] After process_str: {0}".format(repr(clean_text)))
             store.mas_submod_utils.submod_log.debug("[MttsDebugging] After unduplication: {0}".format(repr(unduplicated_text)))
 
-            if store.mas_submod_utils.current_label[0] != '_':
-                store.mtts._current_label = store.mas_submod_utils.current_label
-            rule = store.mtts.matcher.match_cache_rule(text, store.mtts._current_label, store=store)
+            current_label = store.mas_submod_utils.current_label
+            if current_label and not current_label.startswith("_"):
+                store.mtts._current_label = current_label
+            rule = store.mtts.matcher.match_cache_rule(
+                text, store.mtts._current_label, store=store, original_text=decoded_text
+            )
 
             # 添加字符计数调试日志
             content_char_count = store.mtts.matcher._count_content_chars(text)
@@ -711,13 +669,11 @@ init python:
                 self._last_raw_text = what
                 return self.call_old_say(who, what, interact, args, kwargs)
             
-            replacement_str = persistent.mtts.get("playername_replacement", "")
-            if persistent.mtts.get("replace_playername") and player in text:
-                text = text.replace(player, replacement_str)
-                store.mas_submod_utils.submod_log.debug("[MttsDebugging] Replaced player name with: {0}".format(replacement_str))
+            if not text.strip():
+                self._last_raw_text = what
+                return self.call_old_say(who, what, interact, args, kwargs)
 
-
-            if rule['name'] == 'MAICA_Chat' and mtts_has_maica_instance():
+            if rule.get("name") == "MAICA_Chat" and mtts_has_maica_instance():
                 target_lang = store.maica.maica_instance.target_lang
             else:
                 target_lang = "zh" if config.language == 'chinese' else 'en'
@@ -727,20 +683,19 @@ init python:
             store.mtts_status = renpy.substitute(_("Generating"))
             exp = store.get_emote_mood(store.mas_getCurrentMoniExp())
 
-            mtts.mtts_instance.local_cache = 'local' in rule['action']
-            mtts.mtts_instance.remote_cache = 'remote' in rule['action']
-
             generation_session_id = self._session_id
-
+            # A previous task can still be running after a timeout. Pass this
+            # line's cache policy and speed directly to its worker.
             task = mtts.MTTSAsyncTask(
-                mtts.mtts_instance.generate, 
-                text=text, 
-                label_name=store.mtts._current_label, 
-                emotion=exp, 
-                target_lang=target_lang, 
-                kwargs=persistent.mtts_advance_params if persistent.mtts.get('use_custom_model_config', False) else {}
+                mtts.mtts_instance.generate,
+                text=text,
+                label_name=store.mtts._current_label,
+                emotion=exp,
+                target_lang=target_lang,
+                speed=persistent.mtts["speed"],
+                local_cache="local" in rule["action"],
+                remote_cache="remote" in rule["action"],
             )
-            name = mtts.mtts_instance.cache.get_cachename(text = text, label_name=store.mtts._current_label)
 
             import time
             generation_timed_out = False
@@ -821,7 +776,7 @@ init python:
                 if res.is_success():
                     store.mtts_status = renpy.substitute(_("Playing"))
                     renpy.music.set_volume(persistent.mtts["volume"], channel="voice")
-                    audio_data = store.MASAudioData(res.data, name)
+                    audio_data = store.MASAudioData(res.data, res.name)
                     if is_extend:
                         renpy.music.queue(
                             audio_data,
@@ -830,7 +785,7 @@ init python:
                         )
                     else:
                         renpy.music.play(
-                            audio_data,#os.path.join(mtts.mtts.cache_path, "test.ogg"),
+                            audio_data,
                             channel="voice",
                         )
                 else:

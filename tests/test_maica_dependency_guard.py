@@ -117,7 +117,7 @@ def test_user_sync_checks_maica_runtime_before_accessing_instance():
 def test_maica_chat_rule_has_language_fallback_without_instance():
     text = MAIN.read_text(encoding="utf-8")
 
-    assert "if rule['name'] == 'MAICA_Chat' and mtts_has_maica_instance():" in text
+    assert 'if rule.get("name") == "MAICA_Chat" and mtts_has_maica_instance():' in text
     assert 'target_lang = "zh" if config.language == \'chinese\' else \'en\'' in text
 
 

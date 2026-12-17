@@ -1,13 +1,19 @@
+# -*- coding: utf-8 -*-
+import hashlib
 import json
-import requests, os, chardet
+import logging
+import os
 import re
+import sys
 import unicodedata
 
-import sys
+import requests
+
+from logger_manager import LoggerWrapper
+from mtts_renpy_text import to_unicode
+
 PY2 = sys.version_info[0] == 2
 PY3 = sys.version_info[0] == 3
-import logging
-from logger_manager import LoggerWrapper
 
 try:
     string_types = (basestring,)
@@ -347,7 +353,7 @@ class RuleMatcher:
             logger.warning("Failed to evaluate condition '{}': {}".format(condition_expr, e))
             return False
 
-    def match_cache_rule(self, text, label, store=None):
+    def match_cache_rule(self, text, label, store=None, original_text=None):
         """
         根据文本和标签匹配规则
 
@@ -355,6 +361,7 @@ class RuleMatcher:
             text: 要匹配的文本（翻译后的文本）
             label: 标签名称
             store: Ren'Py store 对象，用于获取变量值（可选）
+            original_text: 替换前的文本，防止处理后的玩家名漏匹配
 
         Returns:
             dict: 匹配到的规则，如果没有匹配则返回包含默认action的字典
@@ -375,8 +382,9 @@ class RuleMatcher:
             if variables and store is not None:
                 for var_name in variables:
                     try:
-                        var_value = getattr(store, var_name, None)
-                        if var_value is not None and str(var_value) in text:
+                        var_value = to_unicode(getattr(store, var_name, None))
+                        # Replacements can change a player's name before the rule runs.
+                        if var_value and (var_value in text or var_value in (original_text or u"")):
                             return rule
                     except Exception as e:
                         logger.warning("Failed to get variable '{}': {}".format(var_name, e))
@@ -480,15 +488,30 @@ class RuleMatcher:
         Returns:
             list: action列表
         """
-        rule = self.match_cache_rule(text, label, store)
+        rule = self.match_cache_rule(text, label, store, original_text)
         return rule.get('action', self.default_action)
 
+
+def normalize_speed(value):
+    """Return the two-decimal slider value or None for the provider default."""
+    if isinstance(value, bool):
+        return None
+    try:
+        value = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not 0.25 <= value <= 4.0:
+        return None
+    return round(value, 2)
+
+
 class MTTSAudio:
-    def __init__(self, data):
+    def __init__(self, data, name):
         self.data = data
+        self.name = name
     
     def is_success(self):
-        return not (self.data[-1] == "}" and self.data[0] == "{")
+        return bool(self.data)
 
 
 class MTTSRequestError(Exception):
@@ -511,21 +534,19 @@ class DataCache:
     def save(self, filename, data):
         with open(os.path.join(self.cache_path, filename), "wb") as f:
             f.write(data)
+        self._cache_size = None
     
     def load(self, filename):
         with open(os.path.join(self.cache_path, filename), "rb") as f:
             return f.read()
     
-    def get_cachename(self, label_name, text):
-        # 生成text的hash值
-        import hashlib
-        hash_object = hashlib.md5(text.encode())
-        return label_name + "_" + hash_object.hexdigest()[:8]
-
-    def is_cached(self, label_name, text):
-        # 检查缓存是否存在
-        filename = self.get_cachename(label_name, text)
-        return os.path.exists(os.path.join(self.cache_path, filename))
+    def get_cachename(self, label_name, text, target_lang, speed, provider):
+        # A new namespace keeps old model output out of v2 playback.
+        identity = json.dumps(
+            [provider, label_name, text, target_lang, speed], ensure_ascii=True,
+            separators=(",", ":")
+        ).encode("utf-8")
+        return "v2_" + hashlib.sha256(identity).hexdigest() + ".mp3"
 
     def get_total_cache_size_mb(self):
         # 获取缓存目录的总大小
@@ -534,7 +555,7 @@ class DataCache:
             for f in filenames:
                 fp = os.path.join(dirpath, f)
                 total_size += os.path.getsize(fp)
-        return total_size / (1024 * 1024)
+        return round(total_size / (1024.0 * 1024), 2)
         
     @property
     def cache_size(self):
@@ -554,7 +575,7 @@ class DataCache:
         logger.info("Cache cleared.")
         self._cache_size = self.get_total_cache_size_mb()
 
-class MTTS:
+class MTTS(object):
     HTTP_TIMEOUT = 10
 
     class MttsStatus(object):
@@ -574,6 +595,7 @@ class MTTS:
         SERVER_MAINTAIN = 13413
         FAILED_GET_NODE = 13415
         GENERATION_FAILED = 13418
+        BACKEND_OUTDATED = 13419
 
         _protocol_error_map = {
             "client_token_missing": TOKEN_MISSING,
@@ -588,6 +610,7 @@ class MTTS:
             "maica_unified_error": SERVER_ERROR,
             "client_token_generation_failed": TOKEN_GENERATION_FAILED,
             "client_generation_failed": GENERATION_FAILED,
+            "client_backend_outdated": BACKEND_OUTDATED,
             "client_availability_failed": CONNECT_PROBLEM,
             "client_network_error": CONNECT_PROBLEM,
             "client_response_timeout": CONNECT_PROBLEM,
@@ -609,6 +632,7 @@ class MTTS:
             SERVER_ERROR: u"A server-side error occurred",
             TOKEN_GENERATION_FAILED: u"Token generation failed",
             GENERATION_FAILED: u"Speech generation failed",
+            BACKEND_OUTDATED: u"Server is not compatible with V2 protocol",
             CONNECT_PROBLEM: u"Server is not responding to request",
             RESPONSE_INVALID: u"The server returned an invalid response",
             SERVER_MAINTAIN: u"The server is unavailable or under maintenance",
@@ -634,7 +658,6 @@ class MTTS:
         self.cache = DataCache(cache_path)
         self.local_cache = True
         self.remote_cache = True
-        self.lossless = False
         self.__accessable = False
         self._ignore_accessable = False
         self.version_info = {"success": False, "content": {}}
@@ -735,6 +758,7 @@ class MTTS:
     def _preserve_or_set_availability_error(self, message):
         availability_failures = (
             self.MttsStatus.SERVER_MAINTAIN,
+            self.MttsStatus.BACKEND_OUTDATED,
             self.MttsStatus.FAILED_GET_NODE,
             self.MttsStatus.CONNECT_PROBLEM,
             self.MttsStatus.RESPONSE_INVALID,
@@ -779,33 +803,48 @@ class MTTS:
             return None
         return data if isinstance(data, dict) else None
 
-    def generate(self, text, emotion=u"微笑", label_name="none", player_name="", target_lang="zh", kwargs = {}):
-        if self.cache.is_cached(label_name, text) and self.local_cache:
-            class FakeReqData:
-                def __init__(self, data):
-                    self.data = data
-                def is_success(self):
-                    return True
-                def status_code(self):
-                    return 200
-                def reason(self):
-                    return "OK"
-            logger.debug("MTTS:load from cache {}".format((label_name, text)))
-            self.clear_error()
-            return FakeReqData(self.cache.load(self.cache.get_cachename(label_name, text)))
-        if player_name and len(player_name.encode()) >= 3 and player_name in text:
-            rc_override = False
-        else:
-            rc_override = self.remote_cache
+    @property
+    def default_speed(self):
+        return self.default_settings.get("speed", 1.0)
+
+    def generate(self, text, emotion=u"微笑", label_name="none", player_name="",
+                 target_lang="zh", kwargs=None, speed=None, local_cache=None,
+                 remote_cache=None, no_cache=False):
+        # Older callers pass an options dictionary. Only speed is user-configurable.
+        if speed is None and isinstance(kwargs, dict):
+            speed = kwargs.get("speed")
+        speed = normalize_speed(speed)
+        url = self.get_api_url("generate")
+        name = self.cache.get_cachename(
+            label_name, text, target_lang, self.default_speed if speed is None else speed, url
+        )
+        if local_cache is None:
+            local_cache = self.local_cache
+        if remote_cache is None:
+            remote_cache = self.remote_cache
+        if player_name and to_unicode(player_name) in text:
+            remote_cache = False
+
+        use_local_cache = local_cache and not no_cache
+        if use_local_cache:
+            try:
+                data = self.cache.load(name)
+            except (IOError, OSError):
+                data = None
+            if data:
+                self.clear_error()
+                return MTTSAudio(data, name)
 
         params = {
-                "text": text,
-                "emotion": emotion,
-                "target_lang": target_lang,
-                "persistence": self.remote_cache,
-                "lossless": self.lossless
-            }
-        params.update(**kwargs)
+            "text": text,
+            "emotion": emotion,
+            "target_lang": target_lang,
+            "persistent": bool(remote_cache),
+            "no_cache": bool(no_cache),
+            "lossless": False,
+        }
+        if speed is not None:
+            params["speed"] = speed
         if not self.token:
             self.set_error(
                 "client_token_missing",
@@ -816,7 +855,7 @@ class MTTS:
 
         try:
             response = requests.get(
-                self.get_api_url("generate"),
+                url,
                 params={"content": json.dumps(params)},
                 headers=self._auth_headers(),
                 timeout=self.generate_timeout,
@@ -848,10 +887,20 @@ class MTTS:
             logger.error("MTTS:generate failed with HTTP {}".format(response.status_code))
             raise MTTSRequestError(result)
 
+        # Some gateways return an HTML error page with HTTP 200.
+        content_type = getattr(response, "headers", {}).get("Content-Type", "").split(";")[0].strip().lower()
+        if content_type.startswith("text/") or content_type in ("application/json", "audio/wav", "audio/x-wav"):
+            self.set_error("client_response_invalid", "Expected MP3 audio, got " + content_type, response.status_code)
+            raise MTTSRequestError(self.get_error_result())
+
         self.clear_error()
-        self.cache.save(self.cache.get_cachename(label_name, text), response.content)
+        if use_local_cache:
+            try:
+                self.cache.save(name, response.content)
+            except (IOError, OSError) as exc:
+                logger.warning("MTTS: audio cache write failed: %s", exc)
         logger.debug("MTTS:generated {}".format((label_name, text)))
-        return MTTSAudio(response.content)
+        return MTTSAudio(response.content, name)
     
     def save_audio(self, audio, filename):
         with open(os.path.join(self.cache_path,  filename), "wb") as f:
@@ -1121,44 +1170,30 @@ class MTTS:
             }
 
     def get_defaults(self):
-        """
-        获取默认设置。
-
-        Returns: dict:
-            Dictionary containing default hyperparameters (parallel_infer, repetition_penalty, seed, etc.)
-            Returns empty dict if request fails or server not accessible.
-        """
-        import requests
-        import traceback
-
-        if not self.__accessable:
-            return {}
-
+        """Read the provider's speed without importing its per-request cache policy."""
+        self.default_settings = {}
         try:
             res = requests.get(
                 self.get_api_url("defaults"),
-                headers=self._auth_headers(),
                 timeout=self.HTTP_TIMEOUT,
             )
-            result = self._response_json(res)
-            if res.status_code == 200 and result and result.get("success", False):
-                content = result.get("content", {})
-                if isinstance(content, dict):
-                    self.default_settings = content
-                    return content
-                self.set_error("client_response_invalid", "Defaults content was not an object", res.status_code)
-            elif result is None:
-                self.set_error("client_response_invalid", "Defaults response was not valid JSON", res.status_code)
-            else:
-                self._set_response_failure(result, "client_server_unavailable", res.status_code)
-            logger.warning("MTTS: Get defaults failed: {}".format(result))
+        except Exception as e:
+            logger.warning("MTTS: Cannot read provider defaults: %s", e)
             return {}
 
-        except Exception as e:
-            error_msg = traceback.format_exc()
-            logger.error("MTTS: Get defaults request encountered an error: {}".format(error_msg))
-            self.set_error("client_network_error", u"{}".format(e))
+        # Defaults are optional. Only a positive v1 match should block generation.
+        result = self._response_json(res) or {}
+        content = result.get("content")
+        if res.status_code != 200 or not result.get("success") or not isinstance(content, dict):
+            logger.warning("MTTS: Invalid defaults response (HTTP %s)", res.status_code)
             return {}
+        if "speed_factor" in content and "speed" not in content:
+            self.set_error("client_backend_outdated", "MTTS v1 defaults received")
+            return {}
+        speed = normalize_speed(content.get("speed"))
+        if speed is not None:
+            self.default_settings = {"speed": speed}
+        return self.default_settings
 
     @property
     def provider_id(self):
@@ -1170,6 +1205,7 @@ class MTTS:
     
     def accessable(self):
         self.version_info = {"success": False, "content": {}}
+        self.default_settings = {}
         if self._ignore_accessable:
             self.__accessable = True
             self.clear_error()
@@ -1230,12 +1266,10 @@ class MTTS:
             logger.error("accessable(): server is not serving: {}".format(self._serving_status))
             return False
 
-        self.__accessable = True
         self.clear_error()
-
-        if self.__accessable:
-            self.version_info = self.get_version()
-            self.get_defaults()
+        self.version_info = self.get_version()
+        self.get_defaults()
+        self.__accessable = self.status != self.MttsStatus.BACKEND_OUTDATED
         return self.__accessable
     
     @property

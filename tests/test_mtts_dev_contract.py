@@ -16,9 +16,11 @@ def test_mtts_migrates_the_maica_development_build_contract():
     workflow = WORKFLOW.read_text(encoding="utf-8")
 
     assert len(re.findall(r"(?m)^\s*maica_is_dev\s*=\s*(?:True|False)\s*$", header)) == 1
-    assert "if store.maica_is_dev:" in header
+    dev_block = header.split("init -990 python in mtts:", 1)[1].split("\ninit ", 1)[0]
+    assert "maica_is_dev =" in dev_block
+    assert "if store.mtts.maica_is_dev:" in header
     assert "development build" in header
-    assert "force_current=store.maica_is_dev" in migration
+    assert "force_current=store.mtts.maica_is_dev" in migration
     assert "development build" in translation
     assert "开发版本" in translation
 

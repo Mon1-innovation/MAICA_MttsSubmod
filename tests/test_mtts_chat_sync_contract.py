@@ -60,7 +60,8 @@ def test_mtts_dynamic_ui_uses_explicit_scope_and_display_escape():
     assert 'scope={"status_text": store.mtts_status}' in status
     assert '"CURR: {}".format(store.mtts._current_label)' in status
     assert 'scope={"replacement": replacement}' in setting
-    assert 'scope={"split_method": split_method}' in advanced
+    assert "use mtts_speed_setting()" in setting
+    assert 'use prog_bar(_("Speech speed")' in advanced
     assert '"VRAM: {} / {}".format(' in header
 
     status_translation = read_source("game/Submods/MAICA_MttsSubmod/tl/status.rpy")
@@ -69,7 +70,8 @@ def test_mtts_dynamic_ui_uses_explicit_scope_and_display_escape():
     assert 'old "MTTS status: [status_text]"' in status_translation
     assert 'new "MTTS状态: [status_text]"' in status_translation
     assert 'new "替换为: [replacement]"' in setting_translation
-    assert 'new "切换: 当前为 [split_method]"' in advanced_translation
+    assert 'old "Speech speed"' in advanced_translation
+    assert 'new "语速"' in advanced_translation
     assert 'old "Current provider: [provider_name]"' in setting_translation
     assert 'new "服务提供节点: [provider_name]"' in setting_translation
 
@@ -85,7 +87,9 @@ def test_mtts_persistent_repairs_use_builtin_container_guards():
     )[0]
 
     assert "if not mtts_is_builtin_dict(getattr(persistent, \"mtts\", None)):" in main
-    assert "persistent.mtts_advance_params = {}" in main
+    assert "persistent.mtts_advance_params" not in main
+    assert "mtts_is_builtin_dict(values)" in migration
+    assert "mtts_is_builtin_dict(switches)" in migration
     assert "store.mtts_is_builtin_dict(store.persistent.maica_setting_dict)" in provider_sync
     assert not re.search(r"(?<![\w.])persistent\b", named_store)
     assert "mtts_is_builtin_sequence(item)" in migration
