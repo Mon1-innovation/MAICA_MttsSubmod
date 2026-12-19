@@ -1,6 +1,6 @@
 init -990 python in mtts:
     # The release workflow reads this flag. Keep it separate from Blessland's.
-    maica_is_dev = True
+    maica_is_dev = False
 
 init -990 python:
     store._maica_LoginAcc = ""
