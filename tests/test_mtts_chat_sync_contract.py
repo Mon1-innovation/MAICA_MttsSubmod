@@ -61,7 +61,7 @@ def test_mtts_dynamic_ui_uses_explicit_scope_and_display_escape():
     assert '"CURR: {}".format(store.mtts._current_label)' in status
     assert 'scope={"replacement": replacement}' in setting
     assert "use mtts_speed_setting()" in setting
-    assert 'use prog_bar(_("Speech speed")' in advanced
+    assert 'use mtts_prog_bar(_("Speech speed")' in advanced
     assert '"VRAM: {} / {}".format(' in header
 
     status_translation = read_source("game/Submods/MAICA_MttsSubmod/tl/status.rpy")

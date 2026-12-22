@@ -83,3 +83,19 @@ def test_mtts_source_covers_shared_template_strings_in_english():
         'Cancel',
     ):
         assert value in template
+
+
+def test_numeric_prompts_use_mtts_screens_even_with_chat_installed():
+    template = read_source("screen_templates.rpy")
+    settings = read_source("screen_main_setting.rpy") + read_source("screen_advanced_setting.rpy")
+    # Older ChatSubmod versions register these same names at init -1.
+    assert not re.search(r"\b(?:prog_bar|num_bar|maica_common_setter)\b", template + settings)
+    assert "use mtts_prog_bar(" in settings
+    for control in ("mtts_prog_bar", "mtts_num_bar"):
+        body = template.split("screen " + control + "(", 1)[1].split("\n    screen ", 1)[0]
+        assert 'Show("mtts_setter"' in body
+
+    assert "screen mtts_setter(" in template
+    assert 'renpy.substitute(_("Enter {} ({}-{}{}):")).format(' in template
+    for unit in ("minutes", "seconds"):
+        assert 'renpy.substitute(_("{}"))'.format(unit) in template

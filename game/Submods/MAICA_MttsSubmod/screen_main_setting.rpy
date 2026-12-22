@@ -86,12 +86,12 @@ screen mtts_settings():
                         unhovered SetField(_tooltip, "value", _tooltip.default)
             
             $ tooltip_volume = _("TTS audio volume")
-            use prog_bar(_("TTS volume"), 400, tooltip_volume, "volume", 0.0, 1.0, sdict="mtts")
+            use mtts_prog_bar(_("TTS volume"), 400, tooltip_volume, "volume", 0.0, 1.0, sdict="mtts")
 
             use mtts_speed_setting()
 
             $ tooltip_generate_timeout = _("Skip current sentence if response time exceeds.\n* Do not set this too low")
-            use prog_bar(_("Generation timeout (s)"), 400, tooltip_generate_timeout, "generate_timeout", 1, 120, istime=True, sdict="mtts")
+            use mtts_prog_bar(_("Generation timeout (s)"), 400, tooltip_generate_timeout, "generate_timeout", 1, 120, istime=True, sdict="mtts")
 
             hbox:
                 use divider(_("Tools and Functions"))
@@ -229,7 +229,7 @@ screen mtts_purge_cache():
     modal True
     zorder 95
 
-    use maica_setter_small_frame(title=_("Flush cache"), ok_action=[Function(store.mtts.mtts_instance.cache.clear_cache), Hide("mtts_purge_cache")], cancel_action=Hide("mtts_purge_cache")):
+    use mtts_setter_small_frame(title=_("Flush cache"), ok_action=[Function(store.mtts.mtts_instance.cache.clear_cache), Hide("mtts_purge_cache")], cancel_action=Hide("mtts_purge_cache")):
         hbox:
             text _("Do {color=#FF0000}NOT{/color} flush unless you know what you're doing, which could cause massive extra cost on both server and client side"):
                 size 20

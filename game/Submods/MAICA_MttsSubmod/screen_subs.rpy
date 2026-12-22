@@ -72,7 +72,7 @@ screen mtts_playername_replace_input():
     modal True
     zorder 92
 
-    use maica_setter_small_frame(_("Enter your spoken name"), ok_action=[Hide("mtts_playername_replace_input")]):
+    use mtts_setter_small_frame(_("Enter your spoken name"), ok_action=[Hide("mtts_playername_replace_input")]):
         input default persistent.mtts.get("playername_replacement", "") value DictInputValue(persistent.mtts, "playername_replacement") length 30
 
 

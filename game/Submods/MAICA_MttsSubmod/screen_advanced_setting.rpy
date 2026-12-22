@@ -18,4 +18,4 @@ screen mtts_speed_setting():
             action OpenURL("https://github.com/Mon1-innovation/MAICA_MTTS/blob/main/document/API%20Documents.md")
 
     if custom_speed:
-        use prog_bar(_("Speech speed"), 400, speed_help, "speed", 0.25, 4.0, sdict="mtts")
+        use mtts_prog_bar(_("Speech speed"), 400, speed_help, "speed", 0.25, 4.0, sdict="mtts")
