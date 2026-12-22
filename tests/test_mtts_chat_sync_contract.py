@@ -71,7 +71,7 @@ def test_mtts_dynamic_ui_uses_explicit_scope_and_display_escape():
     assert 'new "MTTS状态: [status_text]"' in status_translation
     assert 'new "替换为: [replacement]"' in setting_translation
     assert 'old "Speech speed"' in advanced_translation
-    assert 'new "语速"' in advanced_translation
+    assert 'new "语速因数"' in advanced_translation
     assert 'old "Current provider: [provider_name]"' in setting_translation
     assert 'new "服务提供节点: [provider_name]"' in setting_translation
 

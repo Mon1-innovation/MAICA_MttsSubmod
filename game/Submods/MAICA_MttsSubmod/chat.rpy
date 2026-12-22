@@ -171,7 +171,7 @@ Good luck with Monika and have fun talking!
     return "no_unlock|derandom|rebuild_ev"
 init 5 python:
     if not mas_seenEvent("mas_reaction_gift_mttsheadset"):
-        addReaction("mas_reaction_gift_mttsheadset", "mttsheadset", is_good=True)
+        addReaction("mas_reaction_gift_mttsheadset", "mttsheadset", is_good=True, exclude_on=["d25g"])
 
     mtts_greeting_conditional = (
         "mtts_greeting_type_allows_override() "
